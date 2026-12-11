@@ -1,0 +1,33 @@
+{
+  "name": "dq_e2e_flows",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DQ end-to-end persona flows: L1 API (Jest), L2 web (Playwright), security suite. See PLAN.md.",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "npm run test:unit && npm run test:flows",
+    "test:unit": "jest -c jest.unit.config.js",
+    "test:flows": "jest -c jest.flows.config.js",
+    "test:web": "playwright test",
+    "typecheck": "tsc --noEmit",
+    "guard": "ts-node scripts/guard-check.ts",
+    "stack:up": "node scripts/stack-up.mjs",
+    "stack:down": "node scripts/stack-down.mjs",
+    "clean:sweep": "ts-node scripts/sweep.ts",
+    "report:summary": "node scripts/summary.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/jest": "^29.5.14",
+    "@types/node": "^24.19.5",
+    "jest": "^29.7.0",
+    "jest-junit": "^16.0.0",
+    "mongodb": "^6.22.0",
+    "ts-jest": "^29.4.15",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3"
+  }
+}
