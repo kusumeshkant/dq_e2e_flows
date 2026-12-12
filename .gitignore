@@ -1,0 +1,12 @@
+node_modules/
+# generated, never committed (they can hold personal data): CI uploads them as artifacts
+reports/
+test-results/
+playwright-report/
+# local only: throwaway fake Firebase service account, local webhook secret, local .env
+.local/
+.env
+.env.*
+# pinned checkouts of the product repos
+.stack/
+*.log

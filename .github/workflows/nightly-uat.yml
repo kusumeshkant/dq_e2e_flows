@@ -1,0 +1,119 @@
+# Nightly against UAT (PLAN §9): guard → L1 + security → L2 full → sweep →
+# HTML report artifact (30 days); a red run opens or updates the issue
+# "Nightly UAT red". Runs only on schedule or by hand, never on pull requests,
+# so secrets are never exposed to PR code.
+#
+# Secrets (founder adds them; nobody else sees the values):
+#   UAT_FIREBASE_API_KEY, UAT_MONGO_URI (dq_uat-only user, C-010 D3),
+#   UAT_ACCOUNT_<ALIAS>_EMAIL / _PASSWORD for each fixed account (D2),
+#   UAT_RAZORPAY_KEY_ID, UAT_RAZORPAY_WEBHOOK_SECRET (D4, used from E2E-1a).
+#
+# Secret scope: secrets are passed ONLY to the steps that run tests (env on
+# the step, never on the job), so dependency install, browser download,
+# report and issue steps never see them. npm ci runs with --ignore-scripts:
+# no package install script runs at all (none is needed; the only one in the
+# lockfile is fsevents, macOS-only). When a flow needs a new secret, add it
+# to the step(s) that use it, nowhere else.
+name: Nightly UAT
+
+on:
+  schedule:
+    - cron: "0 21 * * *" # 02:30 IST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: nightly-uat
+  cancel-in-progress: false
+
+jobs:
+  nightly-uat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TARGET: uat # not a secret
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies (no install scripts, no secrets)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install Chromium (no secrets)
+        run: npx playwright install --with-deps chromium
+      - name: Guard (refuses anything but UAT staging + dq_uat)
+        id: guard
+        env:
+          # Only to check the database name; the guard never connects.
+          UAT_MONGO_URI: ${{ secrets.UAT_MONGO_URI }}
+        run: npm run guard
+      - name: L1 flows + security
+        id: l1
+        continue-on-error: true
+        env:
+          UAT_FIREBASE_API_KEY: ${{ secrets.UAT_FIREBASE_API_KEY }}
+          UAT_MONGO_URI: ${{ secrets.UAT_MONGO_URI }}
+          UAT_ACCOUNT_CUSTOMER1_EMAIL: ${{ secrets.UAT_ACCOUNT_CUSTOMER1_EMAIL }}
+          UAT_ACCOUNT_CUSTOMER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_CUSTOMER1_PASSWORD }}
+          UAT_ACCOUNT_ADMIN1_EMAIL: ${{ secrets.UAT_ACCOUNT_ADMIN1_EMAIL }}
+          UAT_ACCOUNT_ADMIN1_PASSWORD: ${{ secrets.UAT_ACCOUNT_ADMIN1_PASSWORD }}
+          UAT_ACCOUNT_MANAGER1_EMAIL: ${{ secrets.UAT_ACCOUNT_MANAGER1_EMAIL }}
+          UAT_ACCOUNT_MANAGER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_MANAGER1_PASSWORD }}
+          UAT_ACCOUNT_CASHIER1_EMAIL: ${{ secrets.UAT_ACCOUNT_CASHIER1_EMAIL }}
+          UAT_ACCOUNT_CASHIER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_CASHIER1_PASSWORD }}
+          UAT_ACCOUNT_STAFF1_EMAIL: ${{ secrets.UAT_ACCOUNT_STAFF1_EMAIL }}
+          UAT_ACCOUNT_STAFF1_PASSWORD: ${{ secrets.UAT_ACCOUNT_STAFF1_PASSWORD }}
+          UAT_RAZORPAY_KEY_ID: ${{ secrets.UAT_RAZORPAY_KEY_ID }}
+          UAT_RAZORPAY_WEBHOOK_SECRET: ${{ secrets.UAT_RAZORPAY_WEBHOOK_SECRET }}
+        run: npm run test:flows
+      - name: L2 full
+        id: l2
+        continue-on-error: true
+        env:
+          UAT_FIREBASE_API_KEY: ${{ secrets.UAT_FIREBASE_API_KEY }}
+          UAT_MONGO_URI: ${{ secrets.UAT_MONGO_URI }}
+          UAT_ACCOUNT_CUSTOMER1_EMAIL: ${{ secrets.UAT_ACCOUNT_CUSTOMER1_EMAIL }}
+          UAT_ACCOUNT_CUSTOMER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_CUSTOMER1_PASSWORD }}
+          UAT_ACCOUNT_ADMIN1_EMAIL: ${{ secrets.UAT_ACCOUNT_ADMIN1_EMAIL }}
+          UAT_ACCOUNT_ADMIN1_PASSWORD: ${{ secrets.UAT_ACCOUNT_ADMIN1_PASSWORD }}
+          UAT_ACCOUNT_MANAGER1_EMAIL: ${{ secrets.UAT_ACCOUNT_MANAGER1_EMAIL }}
+          UAT_ACCOUNT_MANAGER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_MANAGER1_PASSWORD }}
+          UAT_ACCOUNT_CASHIER1_EMAIL: ${{ secrets.UAT_ACCOUNT_CASHIER1_EMAIL }}
+          UAT_ACCOUNT_CASHIER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_CASHIER1_PASSWORD }}
+          UAT_ACCOUNT_STAFF1_EMAIL: ${{ secrets.UAT_ACCOUNT_STAFF1_EMAIL }}
+          UAT_ACCOUNT_STAFF1_PASSWORD: ${{ secrets.UAT_ACCOUNT_STAFF1_PASSWORD }}
+          UAT_RAZORPAY_KEY_ID: ${{ secrets.UAT_RAZORPAY_KEY_ID }}
+          UAT_RAZORPAY_WEBHOOK_SECRET: ${{ secrets.UAT_RAZORPAY_WEBHOOK_SECRET }}
+        run: npx playwright test --project=full
+      - name: Sweep tagged data older than 24 h
+        if: always() && steps.guard.outcome == 'success'
+        env:
+          UAT_MONGO_URI: ${{ secrets.UAT_MONGO_URI }}
+        run: npm run clean:sweep
+      - if: always()
+        run: npm run report:summary
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-uat-report
+          path: reports/
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: Open or update "Nightly UAT red"
+        if: always() && (steps.guard.outcome == 'failure' || steps.l1.outcome == 'failure' || steps.l2.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="Nightly UAT red on $(date -u +%F): guard=${{ steps.guard.outcome }} L1=${{ steps.l1.outcome }} L2=${{ steps.l2.outcome }}. Run and report: $RUN_URL"
+          n=$(gh issue list --state open --search 'in:title "Nightly UAT red"' --json number --jq '.[0].number')
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$body"; else gh issue create --title "Nightly UAT red" --body "$body"; fi
+      - name: Mark the run red
+        if: always() && (steps.l1.outcome == 'failure' || steps.l2.outcome == 'failure')
+        run: exit 1
