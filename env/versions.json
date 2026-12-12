@@ -1,0 +1,10 @@
+{
+  "_comment": "Pinned commits the suite tests (PLAN §3 rule 4). Bump by PR; T4-E2E owns this file.",
+  "de_backend": {
+    "repo": "kusumeshkant/de_backend",
+    "branch": "develop",
+    "ref": "c026d8f0ebed126fa47751df4619cb56f786fbc7"
+  },
+  "firebase_tools": "15.39.0",
+  "mongo_image": "mongo:7"
+}

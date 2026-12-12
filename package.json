@@ -17,7 +17,8 @@
     "stack:up": "node scripts/stack-up.mjs",
     "stack:down": "node scripts/stack-down.mjs",
     "clean:sweep": "ts-node scripts/sweep.ts",
-    "report:summary": "node scripts/summary.mjs"
+    "report:summary": "node scripts/summary.mjs",
+    "stack:logs": "docker compose -f env/docker-compose.yml logs --no-color"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",
