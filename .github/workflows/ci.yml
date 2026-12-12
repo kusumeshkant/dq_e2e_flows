@@ -1,0 +1,87 @@
+# PR CI (PLAN §9). The ruleset requires the checks "test", "e2e-web-smoke" and
+# "secret-scan": keep these job ids. No secrets are used here (public repo:
+# PRs from forks must never get any).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - name: Local stack (mongo rs + Auth Emulator + pinned de_backend)
+        uses: ./.github/actions/stack-up
+      - name: Harness unit tests (guard, scrubber, run id, tax fixture)
+        run: npm run test:unit
+      - name: L1 flows + security (local stack)
+        run: npm run test:flows
+      - name: Backend logs
+        if: failure()
+        run: npm run stack:logs
+      - if: always()
+        run: npm run report:summary
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-test
+          path: reports/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  e2e-web-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - name: Local stack (mongo rs + Auth Emulator + pinned de_backend)
+        uses: ./.github/actions/stack-up
+      - name: L2 smoke (local stack)
+        run: npx playwright test --project=smoke
+      - name: Backend logs
+        if: failure()
+        run: npm run stack:logs
+      - if: always()
+        run: npm run report:summary
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-web-smoke
+          path: reports/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # On pull requests gitleaks scans only the PR's commits; on pushes, the pushed range.
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
