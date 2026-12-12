@@ -7,6 +7,13 @@
 #   UAT_FIREBASE_API_KEY, UAT_MONGO_URI (dq_uat-only user, C-010 D3),
 #   UAT_ACCOUNT_<ALIAS>_EMAIL / _PASSWORD for each fixed account (D2),
 #   UAT_RAZORPAY_KEY_ID, UAT_RAZORPAY_WEBHOOK_SECRET (D4, used from E2E-1a).
+#
+# Secret scope: secrets are passed ONLY to the steps that run tests (env on
+# the step, never on the job), so dependency install, browser download,
+# report and issue steps never see them. npm ci runs with --ignore-scripts:
+# no package install script runs at all (none is needed; the only one in the
+# lockfile is fsevents, macOS-only). When a flow needs a new secret, add it
+# to the step(s) that use it, nowhere else.
 name: Nightly UAT
 
 on:
@@ -27,42 +34,67 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      TARGET: uat
-      UAT_FIREBASE_API_KEY: ${{ secrets.UAT_FIREBASE_API_KEY }}
-      UAT_MONGO_URI: ${{ secrets.UAT_MONGO_URI }}
-      UAT_ACCOUNT_CUSTOMER1_EMAIL: ${{ secrets.UAT_ACCOUNT_CUSTOMER1_EMAIL }}
-      UAT_ACCOUNT_CUSTOMER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_CUSTOMER1_PASSWORD }}
-      UAT_ACCOUNT_ADMIN1_EMAIL: ${{ secrets.UAT_ACCOUNT_ADMIN1_EMAIL }}
-      UAT_ACCOUNT_ADMIN1_PASSWORD: ${{ secrets.UAT_ACCOUNT_ADMIN1_PASSWORD }}
-      UAT_ACCOUNT_MANAGER1_EMAIL: ${{ secrets.UAT_ACCOUNT_MANAGER1_EMAIL }}
-      UAT_ACCOUNT_MANAGER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_MANAGER1_PASSWORD }}
-      UAT_ACCOUNT_CASHIER1_EMAIL: ${{ secrets.UAT_ACCOUNT_CASHIER1_EMAIL }}
-      UAT_ACCOUNT_CASHIER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_CASHIER1_PASSWORD }}
-      UAT_ACCOUNT_STAFF1_EMAIL: ${{ secrets.UAT_ACCOUNT_STAFF1_EMAIL }}
-      UAT_ACCOUNT_STAFF1_PASSWORD: ${{ secrets.UAT_ACCOUNT_STAFF1_PASSWORD }}
-      UAT_RAZORPAY_KEY_ID: ${{ secrets.UAT_RAZORPAY_KEY_ID }}
-      UAT_RAZORPAY_WEBHOOK_SECRET: ${{ secrets.UAT_RAZORPAY_WEBHOOK_SECRET }}
+      TARGET: uat # not a secret
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      - run: npm ci --no-audit --no-fund
-      - run: npx playwright install --with-deps chromium
+      - name: Install dependencies (no install scripts, no secrets)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install Chromium (no secrets)
+        run: npx playwright install --with-deps chromium
       - name: Guard (refuses anything but UAT staging + dq_uat)
         id: guard
+        env:
+          # Only to check the database name; the guard never connects.
+          UAT_MONGO_URI: ${{ secrets.UAT_MONGO_URI }}
         run: npm run guard
       - name: L1 flows + security
         id: l1
         continue-on-error: true
+        env:
+          UAT_FIREBASE_API_KEY: ${{ secrets.UAT_FIREBASE_API_KEY }}
+          UAT_MONGO_URI: ${{ secrets.UAT_MONGO_URI }}
+          UAT_ACCOUNT_CUSTOMER1_EMAIL: ${{ secrets.UAT_ACCOUNT_CUSTOMER1_EMAIL }}
+          UAT_ACCOUNT_CUSTOMER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_CUSTOMER1_PASSWORD }}
+          UAT_ACCOUNT_ADMIN1_EMAIL: ${{ secrets.UAT_ACCOUNT_ADMIN1_EMAIL }}
+          UAT_ACCOUNT_ADMIN1_PASSWORD: ${{ secrets.UAT_ACCOUNT_ADMIN1_PASSWORD }}
+          UAT_ACCOUNT_MANAGER1_EMAIL: ${{ secrets.UAT_ACCOUNT_MANAGER1_EMAIL }}
+          UAT_ACCOUNT_MANAGER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_MANAGER1_PASSWORD }}
+          UAT_ACCOUNT_CASHIER1_EMAIL: ${{ secrets.UAT_ACCOUNT_CASHIER1_EMAIL }}
+          UAT_ACCOUNT_CASHIER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_CASHIER1_PASSWORD }}
+          UAT_ACCOUNT_STAFF1_EMAIL: ${{ secrets.UAT_ACCOUNT_STAFF1_EMAIL }}
+          UAT_ACCOUNT_STAFF1_PASSWORD: ${{ secrets.UAT_ACCOUNT_STAFF1_PASSWORD }}
+          UAT_RAZORPAY_KEY_ID: ${{ secrets.UAT_RAZORPAY_KEY_ID }}
+          UAT_RAZORPAY_WEBHOOK_SECRET: ${{ secrets.UAT_RAZORPAY_WEBHOOK_SECRET }}
         run: npm run test:flows
       - name: L2 full
         id: l2
         continue-on-error: true
+        env:
+          UAT_FIREBASE_API_KEY: ${{ secrets.UAT_FIREBASE_API_KEY }}
+          UAT_MONGO_URI: ${{ secrets.UAT_MONGO_URI }}
+          UAT_ACCOUNT_CUSTOMER1_EMAIL: ${{ secrets.UAT_ACCOUNT_CUSTOMER1_EMAIL }}
+          UAT_ACCOUNT_CUSTOMER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_CUSTOMER1_PASSWORD }}
+          UAT_ACCOUNT_ADMIN1_EMAIL: ${{ secrets.UAT_ACCOUNT_ADMIN1_EMAIL }}
+          UAT_ACCOUNT_ADMIN1_PASSWORD: ${{ secrets.UAT_ACCOUNT_ADMIN1_PASSWORD }}
+          UAT_ACCOUNT_MANAGER1_EMAIL: ${{ secrets.UAT_ACCOUNT_MANAGER1_EMAIL }}
+          UAT_ACCOUNT_MANAGER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_MANAGER1_PASSWORD }}
+          UAT_ACCOUNT_CASHIER1_EMAIL: ${{ secrets.UAT_ACCOUNT_CASHIER1_EMAIL }}
+          UAT_ACCOUNT_CASHIER1_PASSWORD: ${{ secrets.UAT_ACCOUNT_CASHIER1_PASSWORD }}
+          UAT_ACCOUNT_STAFF1_EMAIL: ${{ secrets.UAT_ACCOUNT_STAFF1_EMAIL }}
+          UAT_ACCOUNT_STAFF1_PASSWORD: ${{ secrets.UAT_ACCOUNT_STAFF1_PASSWORD }}
+          UAT_RAZORPAY_KEY_ID: ${{ secrets.UAT_RAZORPAY_KEY_ID }}
+          UAT_RAZORPAY_WEBHOOK_SECRET: ${{ secrets.UAT_RAZORPAY_WEBHOOK_SECRET }}
         run: npx playwright test --project=full
       - name: Sweep tagged data older than 24 h
         if: always() && steps.guard.outcome == 'success'
+        env:
+          UAT_MONGO_URI: ${{ secrets.UAT_MONGO_URI }}
         run: npm run clean:sweep
       - if: always()
         run: npm run report:summary
