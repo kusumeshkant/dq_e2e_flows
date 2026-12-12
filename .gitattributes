@@ -1,0 +1,2 @@
+# Byte copies compared by sha256: never convert line endings.
+fixtures/tax/** -text
