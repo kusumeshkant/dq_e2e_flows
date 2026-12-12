@@ -1,0 +1,44 @@
+<!doctype html>
+<!--
+  L2 harness page (E2E-0 smoke only, NOT a product screen): reads a store by
+  code from the backend, the way dq_app's store-code entry does, and renders
+  it. Proves the browser path (served origin → CORS → GraphQL → render) and
+  the "what the page shows = what the API returned" hop. Product screens are
+  tested from E2E-1b/1c on, with real builds of the apps.
+-->
+<html lang="en">
+<head><meta charset="utf-8"><title>E2E store lookup</title></head>
+<body>
+  <p data-testid="status">loading</p>
+  <dl>
+    <dt>Name</dt><dd data-testid="name"></dd>
+    <dt>Code</dt><dd data-testid="storeCode"></dd>
+    <dt>Address</dt><dd data-testid="address"></dd>
+  </dl>
+  <p data-testid="error"></p>
+  <script>
+    (async () => {
+      const q = new URLSearchParams(location.search);
+      const set = (id, v) => { document.querySelector(`[data-testid="${id}"]`).textContent = v ?? ''; };
+      try {
+        const res = await fetch(q.get('api'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            operationName: 'GetStoreByCode',
+            query: 'query GetStoreByCode($code: String!) { getStoreByCode(code: $code) { id storeCode name address latitude longitude isActive } }',
+            variables: { code: q.get('code') },
+          }),
+        });
+        const body = await res.json();
+        const s = body.data && body.data.getStoreByCode;
+        if (!s) throw new Error((body.errors && body.errors[0] && body.errors[0].message) || 'store not found');
+        set('name', s.name); set('storeCode', s.storeCode); set('address', s.address);
+        set('status', 'loaded');
+      } catch (e) {
+        set('error', String(e.message || e)); set('status', 'error');
+      }
+    })();
+  </script>
+</body>
+</html>

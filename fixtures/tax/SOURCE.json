@@ -1,0 +1,7 @@
+{
+  "_comment": "Byte copy of de_backend tests/fixtures/tax_cases.json (PLAN §6 Totals). Re-copy when env/versions.json bumps de_backend; the test fails if they differ.",
+  "repo": "kusumeshkant/de_backend",
+  "path": "tests/fixtures/tax_cases.json",
+  "ref": "c026d8f0ebed126fa47751df4619cb56f786fbc7",
+  "sha256": "b963a695785874e13cae4055377fbefce8a165cdd5e02b0f257fb9c52f015a70"
+}

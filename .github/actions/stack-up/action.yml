@@ -1,0 +1,16 @@
+name: Local stack up
+description: Checks out de_backend at the commit pinned in env/versions.json and starts env/docker-compose.yml
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      run: echo "ref=$(node -p "require('./env/versions.json').de_backend.ref")" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@v4
+      with:
+        repository: kusumeshkant/de_backend
+        ref: ${{ steps.pin.outputs.ref }}
+        path: .stack/de_backend
+        persist-credentials: false
+    - shell: bash
+      run: node scripts/stack-up.mjs
