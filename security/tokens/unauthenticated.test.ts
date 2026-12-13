@@ -1,8 +1,8 @@
 /**
  * Security base (PLAN §7 "Tokens"): a protected query without a valid Firebase
  * token is UNAUTHENTICATED, whatever the token looks like, and no answer
- * leaks a secret. Expired / revoked / other-project tokens and disabled users
- * are added in E2E-1a.
+ * leaks a secret. Expired / revoked / other-project tokens and disabled users:
+ * token_lifecycle.test.ts.
  */
 import { loadConfig } from '../../lib/config';
 import { GqlClient } from '../../lib/gql';

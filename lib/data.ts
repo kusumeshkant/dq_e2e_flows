@@ -21,7 +21,38 @@ export const TAGGED_FIELDS: Record<string, string[]> = {
   users: ['email', 'name'],
   products: ['sku', 'name', 'barcode'],
   staffinvites: ['email', 'name'],
+  // Synthetic webhooks always carry an x-razorpay-event-id with the run id.
+  webhookevents: ['eventId'],
 };
+
+/**
+ * Collections never cleaned by store id: the tagged ones above, and global
+ * reference data the suite only reads (GST rules, plans).
+ */
+const NOT_STORE_SCOPED = new Set(['stores', 'users', 'webhookevents', 'taxrules', 'subscriptionplans', 'plans']);
+
+/**
+ * Everything the backend writes for a store (orders, pending payments,
+ * invoices, series counters, audit events, permissions, subscriptions, …)
+ * belongs to the run when the store does. Deleted by storeId ∈ the run's
+ * tagged stores, in every collection that has documents for them: new
+ * collections are covered without a list to maintain.
+ */
+async function deleteStoreScoped(d: Db, storeIds: ObjectId[]): Promise<Record<string, number>> {
+  const out: Record<string, number> = {};
+  if (storeIds.length === 0) return out;
+  const colls = await d.listCollections({}, { nameOnly: true }).toArray();
+  for (const { name } of colls) {
+    if (NOT_STORE_SCOPED.has(name) || name.startsWith('system.')) continue;
+    const n = (await d.collection(name).deleteMany({ storeId: { $in: storeIds } })).deletedCount;
+    if (n) out[`${name}(by store)`] = n;
+  }
+  return out;
+}
+
+async function taggedStoreIds(d: Db, filter: Document): Promise<ObjectId[]> {
+  return (await d.collection('stores').find(filter, { projection: { _id: 1 } }).toArray()).map((x) => x._id as ObjectId);
+}
 
 let client: MongoClient | null = null;
 let clientUri: string | null = null;
@@ -78,7 +109,7 @@ export async function countTagged(cfg: EnvConfig, runId: string): Promise<Record
 export async function cleanRun(cfg: EnvConfig, runId: string): Promise<Record<string, number>> {
   const d = await db(cfg);
   const re = runRe(runId);
-  const out: Record<string, number> = {};
+  const out: Record<string, number> = await deleteStoreScoped(d, await taggedStoreIds(d, tagFilter(TAGGED_FIELDS.stores, re)));
   for (const [coll, fields] of Object.entries(TAGGED_FIELDS)) {
     out[coll] = (await d.collection(coll).deleteMany(tagFilter(fields, re))).deletedCount;
   }
@@ -93,7 +124,8 @@ export async function cleanRun(cfg: EnvConfig, runId: string): Promise<Record<st
 export async function sweep(cfg: EnvConfig, olderThanHours = 24): Promise<Record<string, number>> {
   const d = await db(cfg);
   const cutoff = ObjectId.createFromTime(Math.floor((Date.now() - olderThanHours * 3600_000) / 1000));
-  const out: Record<string, number> = {};
+  const oldStores = { $and: [tagFilter(TAGGED_FIELDS.stores, RUN_ID_RE), { _id: { $lt: cutoff } }] };
+  const out: Record<string, number> = await deleteStoreScoped(d, await taggedStoreIds(d, oldStores));
   for (const [coll, fields] of Object.entries(TAGGED_FIELDS)) {
     const filter = { $and: [tagFilter(fields, RUN_ID_RE), { _id: { $lt: cutoff } }] };
     out[coll] = (await d.collection(coll).deleteMany(filter)).deletedCount;
@@ -147,4 +179,103 @@ export async function findStore(cfg: EnvConfig, id: string | ObjectId): Promise<
 
 export async function findUserByUid(cfg: EnvConfig, uid: string): Promise<Document | null> {
   return (await db(cfg)).collection('users').findOne({ firebase_uid: uid });
+}
+
+// ── GST seeds (WP-04 profile fields; no admin API sets them yet) ───────────
+
+export type GstScheme = 'regular' | 'composition' | 'unregistered';
+
+export interface GstProfile {
+  gstScheme: GstScheme;
+  stateCode: string;
+  /** Absent for an unregistered store. */
+  gstin?: string;
+}
+
+/** The store fields invoices snapshot (Store.js WP-04 + be#14 phone). */
+export function gstFields(p: GstProfile, legalName: string): Document {
+  return {
+    legalName,
+    tradeName: legalName,
+    gstScheme: p.gstScheme,
+    stateCode: p.stateCode,
+    ...(p.gstin ? { gstin: p.gstin } : {}),
+    aatoBand: 'le5cr',
+    addressLines: ['E2E test address line 1'],
+    city: 'Bengaluru',
+    pincode: '560001',
+    phone: '+91 80 0000 0000',
+    returnPolicyDays: 7,
+  };
+}
+
+/** Puts a GST profile on an existing tagged store (e.g. one an admin created through the API). */
+export async function applyGstProfile(cfg: EnvConfig, storeId: string | ObjectId, p: GstProfile): Promise<void> {
+  const d = await db(cfg);
+  const _id = new ObjectId(storeId);
+  const store = await d.collection('stores').findOne({ _id });
+  if (!store || !RUN_ID_RE.test(String(store.name))) throw new Error(`refusing to change store ${String(_id)}: not tagged with a run id`);
+  await d.collection('stores').updateOne({ _id }, { $set: gstFields(p, String(store.name)) });
+}
+
+/** A tagged store with a GST profile, written straight to Mongo. */
+export async function seedGstStore(
+  cfg: EnvConfig,
+  s: { name: string; storeCode: string; profile: GstProfile },
+): Promise<SeededStore & Document> {
+  const base = await seedStore(cfg, { name: s.name, storeCode: s.storeCode, address: 'E2E test address, Bengaluru', latitude: 12.9716, longitude: 77.5946 });
+  const fields = gstFields(s.profile, s.name);
+  await (await db(cfg)).collection('stores').updateOne({ _id: base._id }, { $set: fields });
+  return { ...base, ...fields };
+}
+
+export interface SeedProduct {
+  barcode: string;
+  /** Tax-inclusive shelf price and MRP in paise; mrpPaise null = no MRP. */
+  pricePaise: number;
+  mrpPaise: number | null;
+  taxRuleCode: string | null;
+  hsn?: string;
+  stock?: number;
+}
+
+/** HSN per seeded GST rule: plausible codes, used only so invoice lines carry one. */
+const HSN_FOR_RULE: Record<string, string> = {
+  APPAREL_SLAB_2500: '6109',
+  FOOTWEAR_SLAB_2500: '6403',
+  GST_0: '0713',
+  GST_3: '7113',
+  GST_5: '0902',
+  GST_18: '3304',
+  GST_40: '2202',
+  EXEMPT: '0701',
+};
+
+/**
+ * Products shaped like Product.js after WP-04 (rupee price/mrp plus the
+ * paise mirrors the model's hooks keep). name and sku carry the run tag.
+ */
+export async function seedProducts(cfg: EnvConfig, storeId: ObjectId, runTag: (s: string) => string, items: SeedProduct[]): Promise<Document[]> {
+  const now = new Date();
+  const docs = items.map((p) => ({
+    _id: new ObjectId(),
+    storeId,
+    barcode: p.barcode,
+    sku: runTag(`SKU-${p.barcode}`),
+    name: runTag(`Item ${p.barcode}`),
+    mrp: p.mrpPaise == null ? 0 : p.mrpPaise / 100,
+    price: p.pricePaise / 100,
+    pricePaise: p.pricePaise,
+    mrpPaise: p.mrpPaise,
+    ...(p.taxRuleCode ? { taxRuleCode: p.taxRuleCode, hsn: p.hsn ?? HSN_FOR_RULE[p.taxRuleCode] } : {}),
+    priceIsTaxInclusive: true,
+    uom: 'PCS',
+    stock: p.stock ?? 100,
+    reorderLevel: 5,
+    isAvailable: true,
+    createdAt: now,
+    updatedAt: now,
+  }));
+  if (docs.length) await (await db(cfg)).collection('products').insertMany(docs);
+  return docs;
 }

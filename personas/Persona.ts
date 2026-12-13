@@ -49,14 +49,32 @@ export abstract class Persona {
     this.profile = parts.profile;
   }
 
+  /** The same signed-in account passing another app's login gate (no new sign-in or sign-up). */
+  protected static async reuse(other: Persona, appId: AppId): Promise<PersonaParts> {
+    const { cfg, session, gql, rec } = other;
+    const { validateAppAccess } = await gql.request<{ validateAppAccess: Profile }>(VALIDATE_APP_ACCESS, { appId });
+    return { cfg, session, gql, rec, profile: validateAppAccess };
+  }
+
   get alias(): string {
     return this.session.alias;
   }
 
-  /** Signs in (emulator locally, fixed account on UAT) and passes the app's login gate. */
-  protected static async open(cfg: EnvConfig, alias: string, rec: Recorder, appId: AppId): Promise<PersonaParts> {
+  /**
+   * Signs in (emulator locally, fixed account on UAT) and passes the app's login gate.
+   * `setup` runs between sign-in and the gate: the app's own registration
+   * calls for a brand-new local account (registerAdmin, registerAsCustomer + acceptInvite).
+   */
+  protected static async open(
+    cfg: EnvConfig,
+    alias: string,
+    rec: Recorder,
+    appId: AppId,
+    setup?: (gql: GqlClient) => Promise<void>,
+  ): Promise<PersonaParts> {
     const session = await signIn(cfg, alias);
     const gql = new GqlClient(cfg, rec, alias, session.idToken);
+    if (setup) await setup(gql);
     const { validateAppAccess } = await gql.request<{ validateAppAccess: Profile }>(VALIDATE_APP_ACCESS, { appId });
     return { cfg, session, gql, rec, profile: validateAppAccess };
   }

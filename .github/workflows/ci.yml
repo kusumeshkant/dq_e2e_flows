@@ -31,8 +31,14 @@ jobs:
         uses: ./.github/actions/stack-up
       - name: Harness unit tests (guard, scrubber, run id, tax fixture)
         run: npm run test:unit
-      - name: L1 flows + security (local stack)
-        run: npm run test:flows
+      # Two groups, the backend's in-memory rate limit (200 GraphQL requests / 15 min / IP)
+      # reset between them: one run of everything would come close to the limit.
+      - name: L1 flows (local stack)
+        run: npm run test:flows:api
+      - name: Reset the local backend's rate-limit window
+        run: npm run stack:reset-limiter
+      - name: Security suite (local stack)
+        run: npm run test:security
       - name: Backend logs
         if: failure()
         run: npm run stack:logs

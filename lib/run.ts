@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 /**
  * Run id and tagging (PLAN §3 rule 3): every record the suite creates carries
  * the run id, so cleanup touches only its own data.
@@ -49,7 +50,14 @@ export function runId(env: NodeJS.ProcessEnv = process.env): string {
   return id;
 }
 
-let counter = 0;
+/**
+ * Unique within a run without shared state: Jest re-loads modules for every
+ * test file inside the same worker process, so a module counter (or the pid)
+ * repeats across files. 6 random bytes do not.
+ */
+export function uniqueSuffix(): string {
+  return randomBytes(6).toString('hex');
+}
 
 /** "DQ Test Fashion" → "DQ Test Fashion [E2E-20261212-0130-abc1234]" */
 export function tag(label: string, id = runId()): string {
@@ -58,8 +66,7 @@ export function tag(label: string, id = runId()): string {
 
 /** A unique, upper-case code containing the run id (store codes, SKUs). */
 export function tagCode(prefix: string, id = runId()): string {
-  counter += 1;
-  return `${id}-${prefix}${process.pid % 1000}${counter}`.toUpperCase();
+  return `${id}-${prefix}${uniqueSuffix()}`.toUpperCase();
 }
 
 /** A per-run email for the Auth Emulator (local only; UAT uses fixed accounts). */

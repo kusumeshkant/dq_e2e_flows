@@ -79,3 +79,37 @@ async function uatSignIn(cfg: EnvConfig, alias: string, env: NodeJS.ProcessEnv):
 export async function signIn(cfg: EnvConfig, alias: string, env: NodeJS.ProcessEnv = process.env): Promise<AuthSession> {
   return cfg.target === 'local' ? emulatorSignUp(cfg, alias) : uatSignIn(cfg, alias, env);
 }
+
+/**
+ * Local only: empties the Auth Emulator before a run (PLAN §8 "fresh per run"),
+ * so a re-run inside the same minute (same run id) can sign up its personas
+ * again. Refuses anything but a loopback emulator, like every user write here.
+ */
+export async function clearEmulatorAccounts(cfg: EnvConfig, projectId: string): Promise<void> {
+  emulatorBase(cfg); // the loopback check
+  const res = await fetch(`http://${cfg.authEmulatorHost}/emulator/v1/projects/${encodeURIComponent(projectId)}/accounts`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`could not clear the Auth Emulator (HTTP ${res.status})`);
+}
+
+/**
+ * Local only: Auth Emulator admin calls (the emulator accepts "Bearer owner"
+ * as an admin credential; nothing like it exists on a real project).
+ * Used by the token security suite to revoke a user's tokens or disable a user.
+ */
+async function emulatorAdminUpdate(cfg: EnvConfig, projectId: string, body: Record<string, unknown>): Promise<void> {
+  const res = await fetch(`${emulatorBase(cfg)}/projects/${encodeURIComponent(projectId)}/accounts:update`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer owner' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`emulator accounts:update failed (HTTP ${res.status})`);
+}
+
+/** Revokes every token issued to the user before now (tokensValidAfterTime = now). */
+export function emulatorRevokeTokens(cfg: EnvConfig, projectId: string, uid: string): Promise<void> {
+  return emulatorAdminUpdate(cfg, projectId, { localId: uid, validSince: String(Math.floor(Date.now() / 1000)) });
+}
+
+export function emulatorDisableUser(cfg: EnvConfig, projectId: string, uid: string): Promise<void> {
+  return emulatorAdminUpdate(cfg, projectId, { localId: uid, disableUser: true });
+}

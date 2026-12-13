@@ -16,13 +16,24 @@ Needs Node 24, Docker Desktop and git.
 ```bash
 npm ci
 npx playwright install chromium
-npm run stack:up        # mongo 7 (replica set) + Firebase Auth Emulator + de_backend at the pinned commit
-npm test                # harness unit tests, then L1 flows + security against the stack
+npm run stack:up        # mongo 7 (replica set) + Firebase Auth Emulator + Razorpay stub + de_backend at the pinned commit
+npm run test:unit       # harness unit tests
+npm run test:flows:api  # L1 flows
+npm run stack:reset-limiter   # restarts the backend: empties its 200-requests/15-min rate-limit window
+npm run test:security   # security suite
 npx playwright test --project=smoke
 npm run stack:down      # stops the stack and deletes its data
 ```
 
 `stack:up` checks out `de_backend` at the commit pinned in `env/versions.json` into `.stack/`, generates a throwaway service account and webhook secret in `.local/` (both git-ignored; the emulator accepts any well-formed key), and builds the backend from its own Dockerfile with `NODE_ENV=staging`. Backend logs: `npm run stack:logs`.
+
+What else the stack holds (local only, never on UAT):
+- **Razorpay stub** (`env/razorpay-stub/`): the backend's Razorpay SDK has a fixed host, so the stub answers as `api.razorpay.com` through a compose network alias, over TLS from a CA it generates on start (the backend trusts it via `NODE_EXTRA_CA_CERTS`). It implements `POST /v1/orders` and checks the throwaway key pair in `.local/backend.env`. Captures reach the backend as signed synthetic webhooks from the System persona (PLAN §8).
+- **`backend-nosecret`** on `127.0.0.1:4001`: the same image without a webhook secret, for the 503 check.
+- **GST rules**: `stack:up` runs de_backend migration 003 (idempotent).
+- Each local run empties the Auth Emulator first; personas sign up fresh.
+
+**Rate limit.** The backend allows 200 GraphQL requests per IP per 15 minutes (hard-coded). One run of flows + security uses about 170, so CI runs them as two groups with `stack:reset-limiter` between. Running groups back to back by hand: reset in between, or you get HTTP 429. The suite never fakes client IPs to get around the limit.
 
 ## Run against UAT
 
@@ -57,5 +68,5 @@ On UAT the suite only signs in fixed, pre-made accounts (UAT Firebase is the pro
 
 ## CI
 
-- PR: `test` (unit + L1 + security on the local stack), `e2e-web-smoke` (Playwright `@smoke` on the local stack), `secret-scan` (gitleaks). All three are required by the ruleset on `develop` and `main`.
+- PR: `test` (unit, then L1 flows, a rate-limit reset, then security, on the local stack), `e2e-web-smoke` (Playwright `@smoke` on the local stack), `secret-scan` (gitleaks). All three are required by the ruleset on `develop` and `main`.
 - Nightly 02:30 IST (`nightly-uat.yml`): guard → L1 + security → L2 full → sweep → HTML report artifact (30 days); a red run opens or updates the issue "Nightly UAT red". On UAT, Playwright keeps no traces or screenshots.

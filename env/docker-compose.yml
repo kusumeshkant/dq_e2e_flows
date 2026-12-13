@@ -3,6 +3,10 @@
 #   auth     Firebase Auth Emulator, project demo-dq-e2e
 #   backend  de_backend built from ITS OWN Dockerfile at the commit pinned in
 #            env/versions.json (checked out to .stack/de_backend), NODE_ENV=staging
+#   backend-nosecret  the same backend image with NO Razorpay webhook secret, on
+#            127.0.0.1:4001: the webhook must answer 503 there (PLAN §7)
+#   razorpay Razorpay API stub, reached by the backend as api.razorpay.com (network
+#            alias) over TLS from a throwaway CA it generates on start (local only)
 # Ports are bound to 127.0.0.1 only.
 name: dq-e2e
 
@@ -36,6 +40,22 @@ services:
       retries: 40
       start_period: 5s
 
+  razorpay:
+    build:
+      context: ./razorpay-stub
+    env_file: ../.local/backend.env
+    volumes:
+      - rzp-ca:/certs
+    networks:
+      default:
+        aliases: [api.razorpay.com]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 3s
+
   backend:
     build:
       context: ../.stack/de_backend
@@ -49,10 +69,38 @@ services:
       GOOGLE_APPLICATION_CREDENTIALS: /run/e2e/fake-service-account.json
       GOOGLE_CLOUD_PROJECT: demo-dq-e2e
       SUBSCRIPTION_ENABLED: "true"
+      # Trust the local Razorpay stub's throwaway CA (in addition to the system CAs).
+      NODE_EXTRA_CA_CERTS: /run/rzp-ca/ca.pem
     env_file: ../.local/backend.env
     volumes:
       - ../.local/fake-service-account.json:/run/e2e/fake-service-account.json:ro
+      - rzp-ca:/run/rzp-ca:ro
     ports: ["127.0.0.1:4000:4000"]
+    depends_on:
+      mongo: { condition: service_healthy }
+      auth: { condition: service_healthy }
+      razorpay: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/health"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 5s
+
+  backend-nosecret:
+    build:
+      context: ../.stack/de_backend
+    environment:
+      NODE_ENV: staging
+      PORT: "4000"
+      MONGO_URI: mongodb://mongo:27017/dq_e2e?replicaSet=rs0
+      FIREBASE_AUTH_EMULATOR_HOST: auth:9099
+      GOOGLE_APPLICATION_CREDENTIALS: /run/e2e/fake-service-account.json
+      GOOGLE_CLOUD_PROJECT: demo-dq-e2e
+      SUBSCRIPTION_ENABLED: "true"
+    volumes:
+      - ../.local/fake-service-account.json:/run/e2e/fake-service-account.json:ro
+    ports: ["127.0.0.1:4001:4000"]
     depends_on:
       mongo: { condition: service_healthy }
       auth: { condition: service_healthy }
@@ -62,3 +110,6 @@ services:
       timeout: 5s
       retries: 40
       start_period: 5s
+
+volumes:
+  rzp-ca:

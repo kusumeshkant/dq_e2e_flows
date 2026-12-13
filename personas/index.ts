@@ -1,9 +1,11 @@
 export { Persona, VALIDATE_APP_ACCESS } from './Persona';
 export type { AppId, Profile } from './Persona';
 export { Customer, STORE_FIELDS } from './Customer';
-export type { StoreView } from './Customer';
+export type { CartLine, OrderView, RazorpayOrderView, StoreView } from './Customer';
 export { StoreAdmin } from './StoreAdmin';
+export type { StaffInviteView, PermissionRequestView } from './StoreAdmin';
 export { Staff } from './Staff';
+export type { ExitOutcome, ExitResultView } from './Staff';
 export { Cashier } from './Cashier';
 export { Manager } from './Manager';
 export { System } from './System';

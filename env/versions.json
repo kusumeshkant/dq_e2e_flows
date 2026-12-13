@@ -3,7 +3,7 @@
   "de_backend": {
     "repo": "kusumeshkant/de_backend",
     "branch": "develop",
-    "ref": "c026d8f0ebed126fa47751df4619cb56f786fbc7"
+    "ref": "768f86e8a7ac0f7a4611a140c8fbbe7eadec0a29"
   },
   "firebase_tools": "15.39.0",
   "mongo_image": "mongo:7"

@@ -8,7 +8,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertSafeTarget } from '../env/guard';
-import { guardInput, loadConfig } from './config';
+import { clearEmulatorAccounts } from './auth';
+import { EMULATOR_PROJECT_ID, guardInput, loadConfig } from './config';
 import { cleanRun, closeDb, countTagged } from './data';
 import { makeRunId, RUN_ID_RE } from './run';
 
@@ -18,6 +19,7 @@ export async function startRun(opts: { webUrls?: string[]; suite: string }): Pro
   if (!process.env.E2E_RUN_ID || !RUN_ID_RE.test(process.env.E2E_RUN_ID)) {
     process.env.E2E_RUN_ID = makeRunId();
   }
+  if (cfg.target === 'local') await clearEmulatorAccounts(cfg, EMULATOR_PROJECT_ID);
   const info = {
     suite: opts.suite,
     runId: process.env.E2E_RUN_ID,
